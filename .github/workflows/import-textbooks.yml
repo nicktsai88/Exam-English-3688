@@ -1,0 +1,49 @@
+name: Import original English 3688 textbooks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import-textbooks.yml']
+permissions:
+  contents: write
+concurrency:
+  group: english-textbook-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy and verify original Git blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/english-original"
+          git clone --depth=1 --filter=blob:none --no-checkout https://github.com/nicktsai88/Exam-English.git "$src"
+          git -C "$src" fetch --depth=1 --filter=blob:none origin 53d90429977621ff20a78cddc8cca84e9d75ef3c
+          git -C "$src" sparse-checkout set --no-cone '/Exam-English-3688-*.html'
+          git -C "$src" checkout --detach 53d90429977621ff20a78cddc8cca84e9d75ef3c
+          count=0
+          for f in "$src"/Exam-English-3688-*.html; do
+            name="$(basename "$f")"
+            expected="$(git -C "$src" rev-parse '53d90429977621ff20a78cddc8cca84e9d75ef3c:'"$name")"
+            git -C "$src" cat-file blob "$expected" > "$name"
+            actual="$(git hash-object --no-filters -w "$name")"
+            test "$actual" = "$expected"
+            git update-index --add --cacheinfo "100644,$actual,$name"
+            count=$((count+1))
+            echo "Verified $name $actual"
+          done
+          test "$count" -eq 11
+          touch .nojekyll
+          cat > index.html <<'EOF'
+          <!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><title>英文科學習目錄</title><script>location.replace("https://nicktsai88.github.io/Exam-English/"+location.search+location.hash)</script><a href="https://nicktsai88.github.io/Exam-English/">返回英文科學習目錄</a></html>
+          EOF
+          git add .nojekyll index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --cached --quiet; then
+            git commit -m "Import verified original English 3688 textbooks"
+            git push origin HEAD:main
+          fi
